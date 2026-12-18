@@ -1,9 +1,10 @@
 ---
-status: ready
+status: done
 kind: feature
 area: backlog
 needs: A Cockpit release with the `{{package.folder}}` workflow variable
 added: 2026-12-18
+done: 2026-12-18
 ---
 
 # 010 · Backlog operations go through one script
