@@ -2,6 +2,7 @@
 status: ready
 kind: feature
 area: backlog
+needs: A Cockpit release with the `{{package.folder}}` workflow variable
 added: 2026-12-18
 ---
 
@@ -35,18 +36,27 @@ store, and it adds no setting to choose one.
   the code and mark the items done in the same push, and retry both
   together when the base moves. `done` must keep that: it marks items in
   the merge being made and does not push by itself.
-- **Workflows reach it through the run folder.** A `run:` step can't call
+- **Workflows call it in place.** Until now a `run:` step couldn't call
   a script kept in this package ("Known limit" in `docs/contract.md`).
-  So the agent step that comes first, Pick items or Write backlog items,
-  copies `backlog.sh` into the run folder, and the later steps call it
-  there. A step that needs it and finds it missing fails and says so. Release
-  items still does nothing when the run never picked anything.
+  Cockpit's `{{package.folder}}` variable names the folder of the
+  package the run's workflow came from, at the commit the run pinned, so
+  `run:` and `on_stop` steps call the script there
+  (`sh {{package.folder}}/…/backlog.sh done …`). Nothing is copied into
+  the run folder. Release items still does nothing when the run never
+  picked anything.
+- **A copied workflow still finds it.** A project may copy Backlog 2
+  Shipped into its own package to add steps ("Your own steps" in the
+  contract), and `{{package.folder}}` is then that package, not this
+  one. Settle how such a copy reaches the script (it copies the script
+  beside the workflow, or the step names this package another way) and
+  say so in the contract and in the `write-workflow` format.
 - **The copies go.** Add to backlog, marking done and Release items no
   longer carry their own copy of the backlog logic in each workflow
   file. The lane Merge isn't a backlog operation and stays as it is.
-- **The docs follow.** `docs/contract.md` describes the script, its
-  operations and the copy in the run folder, and shortens the known
-  limit to what is still copied. `claim.sh` is removed.
+- **The docs follow.** `docs/contract.md` describes the script and its
+  operations, and shortens the known limit to what is still copied. The
+  `write-workflow` format lists `{{package.folder}}` with the other
+  variables. `claim.sh` is removed.
 
 Out of scope: a GitHub Issues store, the setting that picks a store, and
 syncing files with issues.
@@ -55,7 +65,10 @@ syncing files with issues.
 - [ ] `backlog.sh` has `list`, `show`, `add`, `claim`, `release` and
   `done`, and its header says what each takes and prints.
 - [ ] No workflow file edits item front matter, renumbers items or
-  compares slugs itself; each calls the script in the run folder.
+  compares slugs itself; each calls the script through
+  `{{package.folder}}`, and no step copies it into the run folder.
+- [ ] The contract and the `write-workflow` format say how a workflow
+  copied into a project's own package calls the script.
 - [ ] `backlog-add`, `backlog-items` and `backlog-pick` use the script to
   read, file and claim items, with no git commands of their own for it.
 - [ ] Two runs claiming the same item: one gets it, the other is told
