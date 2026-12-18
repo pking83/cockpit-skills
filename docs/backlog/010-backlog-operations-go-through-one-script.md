@@ -40,16 +40,19 @@ store, and it adds no setting to choose one.
   a script kept in this package ("Known limit" in `docs/contract.md`).
   Cockpit's `{{package.folder}}` variable names the folder of the
   package the run's workflow came from, at the commit the run pinned, so
-  `run:` and `on_stop` steps call the script there
-  (`sh {{package.folder}}/…/backlog.sh done …`). Nothing is copied into
-  the run folder. Release items still does nothing when the run never
+  `run:` and `on_stop` steps call the script there. That folder is
+  Cockpit's read-only copy of the package and holds only its `skills/`,
+  with files that aren't executable, so the script lives in a skill's
+  folder and is called with `sh`
+  (`sh {{package.folder}}/skills/<skill>/backlog.sh done …`). Nothing is
+  copied into the run folder. Release items still does nothing when the run never
   picked anything.
 - **A copied workflow copies the script too.** A project may copy
   Backlog 2 Shipped into its own package to add steps ("Your own steps"
   in the contract), and `{{package.folder}}` is then that package, not
-  this one. So the script sits at a path that is the same in any
-  package, and whoever copies a backlog workflow copies `backlog.sh` to
-  that path with it. The contract and the `write-workflow` format say
+  this one. So whoever copies a backlog workflow copies the skill
+  folder holding `backlog.sh` into their package's `skills/` with it,
+  under the same name. The contract and the `write-workflow` format say
   so, and the `write-workflow` skill copies the script when it copies
   such a workflow. A step whose package has no script fails and says
   which file to copy.
