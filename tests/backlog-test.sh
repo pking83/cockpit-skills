@@ -263,6 +263,14 @@ mkitem "$run/drafts/007-alpha.md" 007 alpha ready Alpha
 bl "$A" add main --spec "$run/drafts/foo-spec.md" "$run/drafts/004-foo.md" "$run/drafts/006-baz.md" "$run/drafts/007-alpha.md"
 check "a slug the base has is said, not stopped, on the branch" has "$out" "same slug: 007-alpha.md here and 001-alpha.md on main"
 check "and filed" test -f "$A/docs/backlog/007-alpha.md"
+# backlog-pick marking a stale item on its run's branch: a revision, landed with the run.
+git -C "$A" checkout -q -b cockpit/rm origin/main
+bl "$A" show main 3
+printf '%s\n' "$out" | sed 's/^status: ready$/status: idea/' > "$W/003-gamma.md"
+before=$(tip)
+bl "$A" add main "$W/003-gamma.md"
+check "a revision on the run's branch says so" has "$out" "revised 003 · Gamma"
+check "and is committed there, not pushed" sh -c '[ "$(git -C "$1" log -1 --format=%s)" = "Backlog: mark 003 idea" ] && grep -qx "status: idea" "$1/docs/backlog/003-gamma.md" && [ "$(git --git-dir="$2/remote.git" rev-parse main)" = "$3" ]' sh "$A" "$W" "$before"
 git -C "$A" checkout -q -b cockpit/r1b origin/main
 printf '# Taken\n' > "$W/taken.md"
 (cd "$W/seed" && mkdir -p docs/backlog/specs && echo old > docs/backlog/specs/taken.md && git add -A && git commit -q -m spec && git push -q origin main)
