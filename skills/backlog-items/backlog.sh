@@ -18,24 +18,25 @@
 #     "==> <number or spec> <==". Exits 1 when one isn't there.
 #
 #   sh backlog.sh add <base> [--push] [--spec <file>] [--run <folder>] <draft>...
-#     Files items. A draft is an item in the Markdown of format.md, in a file named NNN-<slug>.md
+#     Files new items. A draft is an item in the Markdown of format.md, in a file named NNN-<slug>.md
 #     anywhere; its NNN is provisional, and drafts name each other by it (`014 · Title`, `item 014`,
-#     a blockedBy list, the filename). A draft that carries the number and slug of an item already in
-#     the backlog is a revision of it and replaces it (marking an item idea or done); every other
-#     draft is a new item. When any new item's number is taken, all the new items take the next free
+#     a blockedBy list, the filename). When any draft's number is taken, they all take the next free
 #     numbers, in their order, and the references between them follow. --spec files the spec they came
-#     from (a file named <slug>.md): each new item's spec: names it, and it ends with a generated
+#     from (a file named <slug>.md): each item's spec: names it, and it ends with a generated
 #     "## Backlog items" list. Copies format.md in as the backlog's README.md when there is none.
-#     It prints "added NNN · Title" for each new item ("(was NNN)" when renumbered) and
-#     "revised NNN · Title" for each revision, then commits.
-#       Without --push: on the current branch (a run's). Numbers are provisional until the branch
-#       lands. The call files the run's whole set: the items and spec the branch added in an earlier
-#       call go first. A slug the base or the branch already has prints "same slug: <here> and
-#       <there>" and files anyway (landing stops on it); a spec the branch already has stops it.
-#       --run writes the new items' references to <folder>/picks.txt.
+#     Prints "added NNN · Title" for each ("(was NNN)" when renumbered). Files all of them or none.
+#       Without --push: in a commit on the current branch (a run's), provisional until it lands. Each
+#       call files the run's whole set: the items and spec an earlier call added go first. A slug the
+#       base or the branch has prints "same slug: <here> and <there>" and is filed anyway, since
+#       landing stops on it; a spec the branch has from the base stops it.
 #       With --push: straight onto origin/<base> through a temporary worktree, pushed; a refused push
-#       is tried again on the moved base. A slug the base has stops it, naming both, and nothing is
-#       pushed.
+#       is tried again on the moved base. A slug the base has stops it, naming both.
+#       --run writes the items' references to <folder>/picks.txt.
+#
+#   sh backlog.sh add <base> --revise [--push] [-t "<claim>"]... <draft>...
+#     Replaces items already filed (marking one idea or done) with drafts of the same number and slug,
+#     on the current branch or, with --push, on origin/<base>. Stops, changing nothing, when there is
+#     no such item or it is claimed, unless -t gives that claim's text. Prints "revised NNN · Title".
 #
 #   sh backlog.sh add <base> --land [--run <folder>]
 #     Settles the numbers of the items the current branch adds, before the caller merges the branch
@@ -52,7 +53,7 @@
 #     status building and claim "<git user.name> · <date> · run <id>". Name blockers first, and one -t
 #     per take-over with the old claim's text exactly. A push refused because the base moved is looked
 #     at again. Prints "claimed NNN" or "dropped NNN: <why>" for each once the push lands, and writes
-#     the claimed items' references to <run folder>/picks.txt (none claimed: no picks.txt). Exits 1,
+#     the claimed items' references to <run folder>/picks.txt when there are any. Exits 1,
 #     claiming nothing, when it can't push.
 #
 #   sh backlog.sh release <base> <run folder>
@@ -190,34 +191,22 @@ cmd_show() {
   done
 }
 
-# Writes the drafts into the backlog of the checkout at $1 (see add above). Variables in:
-#   onbase  the item basenames on origin/<base>;  own  the paths of the items and specs the branch
-#   added before, to drop;  strict  set to stop on a same slug instead of saying so.
-# Sets: report (lines to print), message (the commit message), picked (the new items' paths).
-file_drafts() {
-  wt=$1
-  for p in $own; do git -C "$wt" rm -q -- "$p" || exit 1; done
-  existing=$(ls "$wt/$dir" 2>/dev/null | items_in)
-  # Revisions keep their number and file; the rest are new, with their numbers checked.
-  : > "$tmp/new"
-  revised= seen=" "
-  for d in $drafts; do
-    b=${d##*/}
-    echo "$b" | grep -qE '^[0-9]+-[^/]+[.]md$' || { echo "A draft is named NNN-<slug>.md: $d" >&2; exit 1; }
-    n=$(echo "${b%%-*}" | sed 's/^0*\([0-9]\)/\1/')
-    case $seen in *" $n "*) echo "Two drafts are numbered ${b%%-*}" >&2; exit 1 ;; esac
-    seen="$seen$n "
-    if echo "$existing" | grep -qxF "$b"; then
-      revised="$revised $d"
-    else
-      echo "$b" >> "$tmp/new"
-    fi
-  done
+# The drafts, in order, are copies in $tmp/drafts with their names in $tmp/names; $spec is the name of
+# the spec copied to $tmp, so no path a caller gives (which may hold spaces) is ever split.
+
+# Files the drafts as new items in the checkout at $1 and stages them. Variables in: onbase, the item
+# names on origin/<base>; own, the paths the branch added in an earlier call, to replace; strict, set
+# to stop on a same slug instead of saying so. Sets report (the lines to print), message (the commit
+# message), picked (the items' paths) and made (every path it wrote). Checks before it changes a file.
+file_new() {
+  wt=$1 report= clash= made=
+  existing=$(ls "$wt/$dir" 2>/dev/null | items_in | while read -r o; do
+    echo "$own" | grep -qxF "$dir/$o" || echo "$o"
+  done)
   # A same slug is most likely the same item filed twice.
-  clash=
-  while read -r b; do
-    for o in $existing $onbase; do
-      [ "${b#*-}" != "${o#*-}" ] && continue
+  for b in $(cat "$tmp/names"); do
+    for o in $onbase $existing; do
+      [ "${b#*-}" = "${o#*-}" ] || continue
       where="on $base"
       echo "$onbase" | grep -qxF "$o" || where="on this branch"
       report="${report}same slug: $b here and $o $where
@@ -225,64 +214,64 @@ file_drafts() {
       clash=1
       break
     done
-  done < "$tmp/new"
+  done
   if [ -n "$spec" ]; then
-    sp=$dir/specs/${spec##*/}
-    if [ -f "$wt/$sp" ] && [ -z "$strict" ]; then
-      echo "$sp is on this branch already: give the spec another slug" >&2
-      exit 1
-    fi
+    sp=$dir/specs/$spec
     if git cat-file -e "origin/$base:$sp" 2>/dev/null; then
-      report="${report}same slug: $sp here and $sp on $base
+      report="${report}same slug: specs/$spec here and specs/$spec on $base
 "
       clash=1
+    fi
+    if [ -z "$strict" ] && [ -f "$wt/$sp" ] && ! echo "$own" | grep -qxF "$sp"; then
+      echo "specs/$spec is on this branch already: give the spec another slug. Nothing was filed." >&2
+      exit 1
     fi
   fi
   if [ -n "$clash" ] && [ -n "$strict" ]; then
     printf %s "$report"
-    echo "Nothing was filed. If it is the same item, don't file it; if the two really differ, give yours a title and slug that say how."
+    echo "Nothing was filed. If it is the same one, don't file it; if the two really differ, give yours a title and slug that say how."
     exit 1
   fi
-  # When a new number is taken, all the new items take the next free numbers, in their order.
-  taken=$(printf '%s\n%s\n' "$existing" "$onbase" | sed -n 's/-.*//p')
-  awk -v taken="$(echo $taken)" "$map_awk" "$tmp/new" > "$tmp/map"
-  [ -s "$tmp/map" ] || awk '{ n = $0; sub(/-.*/, "", n); print n, n, $0, $0 }' "$tmp/new" > "$tmp/map"
+  # When a number is taken, all the items take the next free numbers, in their order.
+  taken=$(printf '%s\n%s\n' "$existing" "$onbase" | sed 's/-.*//')
+  awk -v taken="$(echo $taken)" "$map_awk" "$tmp/names" > "$tmp/map"
+  [ -s "$tmp/map" ] || awk '{ n = $0; sub(/-.*/, "", n); print n, n, $0, $0 }' "$tmp/names" > "$tmp/map"
+
+  for f in $own; do rm -f "${wt:?}/${f:?}"; done
   mkdir -p "$wt/$dir" || exit 1
-  [ -f "$wt/$dir/README.md" ] || cp "$here/format.md" "$wt/$dir/README.md" || exit 1
+  # cat, not cp: this script's folder may be read-only, and cp would keep that.
+  if [ ! -f "$wt/$dir/README.md" ]; then
+    cat "$here/format.md" > "$wt/$dir/README.md"
+    made=$dir/README.md
+  fi
   : > "$tmp/list"
   picked= numbers=
   while read -r old new from to; do
-    for d in $drafts; do [ "${d##*/}" = "$from" ] && break; done
-    awk "$refs_awk" "$tmp/map" "$d" > "$tmp/out" || exit 1
+    awk "$refs_awk" "$tmp/map" "$tmp/drafts/$from" > "$tmp/out"
     if [ -n "$spec" ]; then
-      awk -v spec="specs/${spec##*/}" '
+      awk -v spec="specs/$spec" '
         /^---$/ { m++; if (m == 2 && !s) { print "spec: " spec; s = 1 } print; next }
-        m == 1 && /^spec: / { if (!s) { print "spec: " spec; s = 1 } next }
-        m == 1 && !s && (/^shots: / || /^added: /) { print "spec: " spec; s = 1 }
-        { print }' "$tmp/out" > "$tmp/out2" && mv "$tmp/out2" "$tmp/out"
+        m == 1 && /^spec:/ { if (!s) { print "spec: " spec; s = 1 } next }
+        m == 1 && !s && /^(shots|added):/ { print "spec: " spec; s = 1 }
+        { print }' "$tmp/out" > "$wt/$dir/$to"
+    else
+      cat "$tmp/out" > "$wt/$dir/$to"
     fi
-    cat "$tmp/out" > "$wt/$dir/$to"
     t=$(title_of "$wt/$dir/$to")
     was=
     [ "$old" = "$new" ] || was=" (was $old)"
     report="${report}added $new · $t$was
 "
-    echo "- $new · $t (\`$to\`)" >> "$tmp/list"
+    printf '%s\n' "- $new · $t (\`$to\`)" >> "$tmp/list"
     picked="$picked $dir/$to"
     numbers="$numbers${numbers:+, }$new"
-    first="$new $t"
+    message="Backlog: $new $t"
   done < "$tmp/map"
-  marks= message=
-  for d in $revised; do
-    cat "$d" > "$wt/$dir/${d##*/}"
-    b=${d##*/}
-    report="${report}revised ${b%%-*} · $(title_of "$d")
-"
-    marks="$marks${marks:+, }${b%%-*} $(field status "$d")"
-  done
+  case $numbers in *,*) message="Backlog: $numbers" ;; esac
+  made="$made $picked"
   if [ -n "$spec" ]; then
-    mkdir -p "$wt/$dir/specs"
-    awk "$refs_awk" "$tmp/map" "$spec" | awk -v list="$tmp/list" '
+    mkdir -p "$wt/$dir/specs" || exit 1
+    awk "$refs_awk" "$tmp/map" "$tmp/$spec" | awk -v list="$tmp/list" '
       /^## Backlog items[ \t]*$/ { skip = 1; next }
       skip && /^## / { skip = 0 }
       !skip { line[++n] = $0 }
@@ -291,17 +280,33 @@ file_drafts() {
         for (i = 1; i <= n; i++) print line[i]
         print ""; print "## Backlog items"
         while ((getline l < list) > 0) print l
-      }' > "$wt/$sp" || exit 1
-    message="Backlog: $(awk '/^# / { sub(/^# +/, ""); print; exit }' "$spec")"
-  elif [ -n "$numbers" ]; then
-    case $numbers in
-      *,*) message="Backlog: $(echo "$numbers" | sed 's/\(.*\), /\1 and /')" ;;
-      *) message="Backlog: $first" ;;
-    esac
+      }' > "$wt/$sp"
+    made="$made $sp"
+    message="Backlog: $(awk '/^# / { sub(/^# +/, ""); print; exit }' "$tmp/$spec")"
   fi
-  if [ -n "$marks" ]; then
-    if [ -n "$message" ]; then message="$message; mark $marks"; else message="Backlog: mark $marks"; fi
-  fi
+  git -C "$wt" add -A "$dir" || exit 1
+}
+
+# Replaces existing items with the drafts of the same name in the checkout at $1 and stages them, or
+# changes nothing when one isn't there or is claimed (unless -t gave that claim). Sets as file_new.
+file_revised() {
+  wt=$1 report= marks= picked= made=
+  for b in $(cat "$tmp/names"); do
+    n=${b%%-*}
+    [ -f "$wt/$dir/$b" ] || { echo "There is no item $b to revise. Nothing was filed." >&2; exit 1; }
+    held=$(field claim "$wt/$dir/$b")
+    if [ -n "$held" ] && ! printf %s "$take" | grep -qxF -e "$held"; then
+      echo "$n is claimed by $held. Nothing was filed." >&2
+      exit 1
+    fi
+  done
+  for b in $(cat "$tmp/names"); do
+    cat "$tmp/drafts/$b" > "$wt/$dir/$b"
+    report="${report}revised ${b%%-*} · $(title_of "$tmp/drafts/$b")
+"
+    marks="$marks${marks:+, }${b%%-*} $(field status "$tmp/drafts/$b")"
+  done
+  message="Backlog: mark $marks"
   git -C "$wt" add -A "$dir" || exit 1
 }
 
@@ -309,26 +314,46 @@ cmd_add() {
   [ $# -ge 1 ] || usage
   base=$1
   shift
-  push= land= spec= folder= drafts=
+  push= land= revise= spec= folder= take=
+  mkdir "$tmp/drafts" && : > "$tmp/names" || exit 1
   while [ $# -gt 0 ]; do
     case $1 in
       --push) push=1 ;;
       --land) land=1 ;;
-      --spec) spec=$(abs "$2"); shift ;;
-      --run) folder=$(abs "${2%/}"); shift ;;
+      --revise) revise=1 ;;
+      --spec)
+        [ -f "$2" ] || { echo "No such file: $2" >&2; exit 1; }
+        spec=$(basename "$2")
+        echo "$spec" | grep -qE '^[^ ]+[.]md$' || { echo "A spec is named <slug>.md: $2" >&2; exit 1; }
+        cat "$2" > "$tmp/$spec"
+        shift ;;
+      --run) [ -n "$2" ] || usage; folder=$(abs "${2%/}"); shift ;;
+      -t) take="$take$2
+"; shift ;;
       -*) usage ;;
-      *) drafts="$drafts $(abs "$1")" ;;
+      *)
+        [ -f "$1" ] || { echo "No such file: $1" >&2; exit 1; }
+        b=$(basename "$1")
+        echo "$b" | grep -qE '^[0-9]+-[^ ]+[.]md$' || { echo "A draft is named NNN-<slug>.md: $1" >&2; exit 1; }
+        item_numbered "${b%%-*}" < "$tmp/names" | grep -q . && { echo "Two drafts are numbered ${b%%-*}" >&2; exit 1; }
+        cat "$1" > "$tmp/drafts/$b"
+        echo "$b" >> "$tmp/names" ;;
     esac
     shift
   done
   if [ -n "$land" ]; then
-    [ -z "$drafts$push$spec" ] || usage
+    [ ! -s "$tmp/names" ] && [ -z "$push$revise$spec$take" ] || usage
     land "$base"
     return
   fi
-  [ -n "$drafts" ] || usage
-  for d in $drafts $spec; do [ -f "$d" ] || { echo "No such file: $d" >&2; exit 1; }; done
-  report=
+  [ -s "$tmp/names" ] || usage
+  if [ -n "$revise" ]; then
+    [ -z "$spec$folder" ] || usage
+    file=file_revised
+  else
+    [ -z "$take" ] || usage
+    file=file_new
+  fi
   if [ -z "$push" ]; then
     cd "$(git rev-parse --show-toplevel)" || exit 1
     fetch "$base"
@@ -336,15 +361,22 @@ cmd_add() {
     # What an earlier call of this run filed: the items and specs the branch adds.
     own=$(git diff --no-renames --name-only --diff-filter=A "origin/$base...HEAD" -- "$dir" | grep -E "^$dir/([0-9]+-[^/]*|specs/[^/]*)[.]md$")
     strict=
-    file_drafts .
-    git diff --cached --quiet || git commit -q -m "$message" || exit 1
+    $file .
+    if ! git diff --cached --quiet -- "$dir" && ! git commit -q -m "$message" -- "$dir"; then
+      # A refused commit (a hook) leaves the branch as it was: drop what this call wrote, restore the rest.
+      git reset -q -- "$dir"
+      for f in $made; do rm -f "${wt:?}/${f:?}"; done
+      git checkout -q HEAD -- "$dir" 2>/dev/null
+      echo "Could not commit the items. Nothing was filed." >&2
+      exit 1
+    fi
   else
     for try in 1 2 3; do
       fetch "$base"
       worktree "$base"
       onbase=$(git ls-tree --name-only "origin/$base" "$dir/" | items_in)
-      own= strict=1 report=
-      file_drafts "$w"
+      own= strict=1
+      $file "$w"
       git -C "$w" diff --cached --quiet && break
       git -C "$w" commit -q -m "$message" || exit 1
       git -C "$w" push -q origin "HEAD:$base" && break
@@ -365,6 +397,7 @@ land() {
   cd "$(git rev-parse --show-toplevel)" || exit 1
   branch=$(git symbolic-ref -q --short HEAD) || { echo "Not on a branch" >&2; exit 1; }
   items="^$dir/[0-9]+-[^/]*[.]md$"
+  [ -z "$folder" ] || [ -f "$folder/picks.txt" ] || { echo "No picks.txt in $folder: which items would this run claim?" >&2; exit 1; }
   fetch "$base"
   # A number is only settled once it is on the base: when one the branch adds is taken there, renumber its items.
   added=$(git diff --no-renames --name-only --diff-filter=A "origin/$base...HEAD" -- "$dir" | grep -E "$items" | sed "s,.*/,," | sort -n)
@@ -403,7 +436,7 @@ land() {
     fi
   fi
   # A run that goes on to build these items claims them as it lands them, so nobody else picks them.
-  if [ -n "$folder" ] && [ -f "$folder/picks.txt" ]; then
+  if [ -n "$folder" ]; then
     claim="$(git config user.name) · $(date +%F) · run $(basename "$folder")"
     while read -r f; do
       grep -qE "^status: (ready|idea)$" "$f" 2>/dev/null || continue
@@ -477,8 +510,6 @@ cmd_claim() {
     if [ -n "$landed" ]; then
       if [ -n "$picked" ]; then
         mkdir -p "$folder" && printf '%s\n' $picked > "$folder/picks.txt" || exit 1
-      else
-        rm -f "$folder/picks.txt"
       fi
       printf %s "$report"
       exit 0

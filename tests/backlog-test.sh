@@ -75,7 +75,8 @@ mkitem() {
 world=0
 fresh() {
   world=$((world + 1))
-  W=$root/w$world
+  # A space in every path, as a project folder may have.
+  W="$root/w $world"
   mkdir -p "$W/seed/docs/backlog" "$W/seed/src" "$W/runs"
   git init -q --bare "$W/remote.git"
   git -C "$W/remote.git" config receive.denyNonFastForwards false
@@ -218,10 +219,28 @@ check "pushing nothing" same "$(tip)" "$before"
 # A revision: the same number and slug replaces the item (marking it idea).
 bl "$A" show main 1
 printf '%s\n' "$out" | awk '/^status: /{print "status: idea"; next} {print} /^## What to build/{print "Waits on a decision about the theme."}' > "$W/d1/001-alpha.md"
-bl "$A" add main --push "$W/d1/001-alpha.md"
-check "a draft with an item's number and slug revises it" has "$out" "revised 001 · Alpha"
+bl "$A" add main --revise --push "$W/d1/001-alpha.md"
+check "--revise replaces the item of that number and slug" has "$out" "revised 001 · Alpha"
 check "on the base" same "$(onbase docs/backlog/001-alpha.md | sed -n 2p)" "status: idea"
 check "its commit says so" same "$(git --git-dir="$W/remote.git" log -1 --format=%s main)" "Backlog: mark 001 idea"
+# Both file the same idea at once, with the same number: the second is stopped, not written over.
+mkdir -p "$W/same-a" "$W/same-b"
+mkitem "$W/same-a/009-twice.md" 009 twice ready Twice "area: anns"
+mkitem "$W/same-b/009-twice.md" 009 twice ready Twice "area: bobs"
+moves_once "$B" "cd '$A' && sh '$BL' add main --push '$W/same-a/009-twice.md'"
+if bl "$B" add main --push "$W/same-b/009-twice.md"; then no "the same item filed twice at once stops the second"; else ok "the same item filed twice at once stops the second"; fi
+still "$B"
+check "naming it" has "$out" "same slug: 009-twice.md here and 009-twice.md on main"
+check "and leaves the first as it was" has "$(onbase docs/backlog/009-twice.md)" "area: anns"
+# A revision never takes another run's claim away by accident.
+bl "$A" claim main "$W/runs/rH" 2
+mkitem "$W/d1/002-beta.md" 002 beta idea Beta
+before=$(tip)
+if bl "$B" add main --revise --push "$W/d1/002-beta.md"; then no "a claimed item isn't revised"; else ok "a claimed item isn't revised"; fi
+check "saying who holds it" has "$out" "002 is claimed by Ann · $today · run rH"
+check "pushing nothing" same "$(tip)" "$before"
+bl "$B" add main --revise --push -t "Ann · $today · run rH" "$W/d1/002-beta.md"
+check "unless its claim is given" has "$out" "revised 002 · Beta"
 fresh empty
 mkdir -p "$W/d"
 mkitem "$W/d/001-first.md" 001 first ready First
@@ -268,7 +287,7 @@ git -C "$A" checkout -q -b cockpit/rm origin/main
 bl "$A" show main 3
 printf '%s\n' "$out" | sed 's/^status: ready$/status: idea/' > "$W/003-gamma.md"
 before=$(tip)
-bl "$A" add main "$W/003-gamma.md"
+bl "$A" add main --revise "$W/003-gamma.md"
 check "a revision on the run's branch says so" has "$out" "revised 003 · Gamma"
 check "and is committed there, not pushed" sh -c '[ "$(git -C "$1" log -1 --format=%s)" = "Backlog: mark 003 idea" ] && grep -qx "status: idea" "$1/docs/backlog/003-gamma.md" && [ "$(git --git-dir="$2/remote.git" rev-parse main)" = "$3" ]' sh "$A" "$W" "$before"
 git -C "$A" checkout -q -b cockpit/r1b origin/main
@@ -277,6 +296,17 @@ printf '# Taken\n' > "$W/taken.md"
 git -C "$A" fetch -q && git -C "$A" reset -q --hard origin/main
 if bl "$A" add main --spec "$W/taken.md" "$run/drafts/004-foo.md"; then no "a spec the branch has stops add"; else ok "a spec the branch has stops add"; fi
 check "asking for another slug" has "$out" "give the spec another slug"
+check "changing nothing" sh -c '[ -z "$(git -C "$1" status --porcelain)" ]' sh "$A"
+# A commit a hook refuses leaves the branch, with what it filed before, as it was.
+fresh empty
+git -C "$A" checkout -q -b cockpit/rh origin/main
+mkitem "$W/001-a.md" 001 a ready A
+mkitem "$W/002-b.md" 002 b ready B
+bl "$A" add main "$W/001-a.md"
+check "the README it copies in is writable" test -w "$A/docs/backlog/README.md"
+printf '#!/bin/sh\nexit 1\n' > "$A/.git/hooks/pre-commit" && chmod +x "$A/.git/hooks/pre-commit"
+if bl "$A" add main "$W/002-b.md"; then no "a refused commit fails add"; else ok "a refused commit fails add"; fi
+check "and leaves the branch as it was" sh -c '[ -z "$(git -C "$1" status --porcelain)" ] && test -f "$1/docs/backlog/001-a.md"' sh "$A"
 
 # ---------------------------------------------------------------------------------------------
 echo "# Add to backlog (idea-2-backlog land)"
@@ -378,6 +408,11 @@ printf '# Backlog items · One and two\n\n## 004 · One\n\n## 005 · Two\n' > "$
 cp "$run/drafts/one-and-two.md" "$run/spec.md"
 mkitem "$W/d/004-taken.md" 004 taken ready Taken
 bl "$B" add main --push "$W/d/004-taken.md"
+mv "$run/picks.txt" "$run/kept"
+before=$(tip)
+if step "$A" idea-2-shipped add-items run cockpit/rS "$run"; then no "add-items with no picks.txt fails"; else ok "add-items with no picks.txt fails"; fi
+check "landing nothing unclaimed" same "$(tip)" "$before"
+mv "$run/kept" "$run/picks.txt"
 if step "$A" idea-2-shipped add-items run cockpit/rS "$run"; then ok "add-items lands with a taken number"; else no "add-items lands with a taken number" "$out"; fi
 check "picks.txt names the numbers that landed" same "$(cat "$run/picks.txt")" "docs/backlog/005-one.md
 docs/backlog/006-two.md"
