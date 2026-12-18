@@ -44,12 +44,15 @@ store, and it adds no setting to choose one.
   (`sh {{package.folder}}/…/backlog.sh done …`). Nothing is copied into
   the run folder. Release items still does nothing when the run never
   picked anything.
-- **A copied workflow still finds it.** A project may copy Backlog 2
-  Shipped into its own package to add steps ("Your own steps" in the
-  contract), and `{{package.folder}}` is then that package, not this
-  one. Settle how such a copy reaches the script (it copies the script
-  beside the workflow, or the step names this package another way) and
-  say so in the contract and in the `write-workflow` format.
+- **A copied workflow copies the script too.** A project may copy
+  Backlog 2 Shipped into its own package to add steps ("Your own steps"
+  in the contract), and `{{package.folder}}` is then that package, not
+  this one. So the script sits at a path that is the same in any
+  package, and whoever copies a backlog workflow copies `backlog.sh` to
+  that path with it. The contract and the `write-workflow` format say
+  so, and the `write-workflow` skill copies the script when it copies
+  such a workflow. A step whose package has no script fails and says
+  which file to copy.
 - **The copies go.** Add to backlog, marking done and Release items no
   longer carry their own copy of the backlog logic in each workflow
   file. The lane Merge isn't a backlog operation and stays as it is.
@@ -67,8 +70,9 @@ syncing files with issues.
 - [ ] No workflow file edits item front matter, renumbers items or
   compares slugs itself; each calls the script through
   `{{package.folder}}`, and no step copies it into the run folder.
-- [ ] The contract and the `write-workflow` format say how a workflow
-  copied into a project's own package calls the script.
+- [ ] A backlog workflow copied into a project's own package runs once
+  `backlog.sh` is copied with it, and without it fails naming the file
+  to copy; the contract and the `write-workflow` format say so.
 - [ ] `backlog-add`, `backlog-items` and `backlog-pick` use the script to
   read, file and claim items, with no git commands of their own for it.
 - [ ] Two runs claiming the same item: one gets it, the other is told
