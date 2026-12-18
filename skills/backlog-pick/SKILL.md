@@ -56,10 +56,11 @@ In the run folder, in build order (blockers first):
   ```json
   [
     { "id": "01", "item": "014", "slug": "<slug>", "title": "<Title>", "blockedBy": [], "file": "tickets/01-<slug>.md" },
-    { "id": "02", "item": "015", "slug": "<slug>", "title": "<Title>", "blockedBy": ["01"], "file": "tickets/02-<slug>.md" }
+    { "id": "02", "item": "015", "slug": "<slug>", "title": "<Title>", "blockedBy": ["01"], "file": "tickets/02-<slug>.md" },
+    { "id": "03", "item": "016", "slug": "<slug>", "title": "<Title>", "blockedBy": ["01", "02"], "file": "tickets/03-<slug>.md" }
   ]
   ```
-  `blockedBy` names only earlier ticket ids; `file` is relative to the run folder.
+  `blockedBy` names only earlier ticket ids, each its own string in the list: `["01", "02"]`, never `["01 02"]`, which the engine reads as one ticket that doesn't exist; `file` is relative to the run folder.
 - **Order items that overlap.** Lanes build side by side and their merges conflict when two tickets change the same file. For each ticket, note the files and areas it will change (from its What to build and the code it names). When two tickets will clearly touch the same files, make the later one `blockedBy` the earlier (reorder if needed so the blocker comes first), so they build one after another, and put the edge in both `tickets.json` and the ticket's `**Blocked by:**`. Don't add an edge for a loose area match; a real conflict goes to the Resolve merge step. Say each added edge in the report line.
 - `tickets.md`, the human index, as the `to-tickets` skill writes it, each ticket naming its item number.
 - `spec.md`, which the build steps read: titled "Build · <item numbers>", then the specs the items name (`docs/backlog/specs/…`), each once, and for an item with no spec its own body.
